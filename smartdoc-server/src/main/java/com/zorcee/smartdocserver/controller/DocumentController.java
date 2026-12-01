@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/doc")
@@ -48,5 +49,21 @@ public class DocumentController {
     public Result<List<DocumentChunk>> search(@RequestParam("kbId") Long kbId,
                                               @RequestParam("keyword") String keyword){
         return Result.success(documentService.searchChunks(kbId,keyword));
+    }
+    //6.切换切片启用/禁用状态
+    @OperationLog(module = "文档引擎", action = "切换切片状态")
+    @PutMapping("/chunk/{chunkId}/status")
+    public Result<String> toggleChunkStatus(@PathVariable Long chunkId,
+                                            @RequestParam("status") Integer status) {
+        documentService.toggleChunkStatus(chunkId, status);
+        return Result.success("切片状态更新成功");
+    }
+    //7.在线编辑切片内容
+    @OperationLog(module = "文档引擎", action = "编辑切片内容")
+    @PutMapping("/chunk/{chunkId}")
+    public Result<String> updateChunkContent(@PathVariable Long chunkId,
+                                             @RequestBody Map<String, String> body) {
+        documentService.updateChunkContent(chunkId, body.get("content"));
+        return Result.success("切片内容更新成功");
     }
 }

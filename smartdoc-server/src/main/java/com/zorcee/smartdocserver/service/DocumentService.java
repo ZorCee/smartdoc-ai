@@ -18,4 +18,8 @@ public interface DocumentService extends IService<Document> {
     List<DocumentChunk> listChunksByDocId(Long docId);
     // 5. 在指定知识库中检索匹配的文本切片 (RAG 检索核心)
     List<DocumentChunk> searchChunks(Long kbId, String keyword);
+    // 6. 切换切片启用/禁用状态 (1-启用, 0-禁用)
+    void toggleChunkStatus(Long chunkId, Integer status);
+    // 7. 在线编辑修改切片内容
+    void updateChunkContent(Long chunkId, String content);
 }

@@ -13,4 +13,7 @@ public interface ChatService extends IService<ChatMessage> {
 
     // 2. 获取当前用户在指定知识库下的历史对话列表
     List<ChatMessage> listHistory(Long kbId);
+
+    // 3. 查询指定会话下的历史对话消息
+    List<ChatMessage> listBySession(Long sessionId);
 }

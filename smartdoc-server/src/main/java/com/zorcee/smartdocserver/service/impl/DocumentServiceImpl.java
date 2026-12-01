@@ -3,6 +3,8 @@ package com.zorcee.smartdocserver.service.impl;
 import cn.dev33.satoken.stp.StpUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.zorcee.smartdocserver.common.BusinessException;
+import com.zorcee.smartdocserver.common.ErrorCode;
 import com.zorcee.smartdocserver.entity.Document;
 import com.zorcee.smartdocserver.entity.KnowledgeBase;
 import com.zorcee.smartdocserver.mapper.DocumentChunkMapper;
@@ -11,6 +13,7 @@ import com.zorcee.smartdocserver.service.DocumentService;
 import com.zorcee.smartdocserver.service.KnowledgeBaseService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.File;
@@ -39,21 +42,43 @@ public class DocumentServiceImpl extends ServiceImpl<DocumentMapper, Document> i
     }
     @Autowired
     private DocumentChunkMapper documentChunkMapper;
-    //私有切片器：按自然段落切分文档并入库
+    //私有切片器：按自然段落 + 超长段落滑动窗口切分文档并入库 (对标 Dify 固定长度+重叠切片)
     private void saveDocumentChunks(Document doc, String content){
+        final int maxChunkSize = 800;
+        final int overlap = 100;
         String[] paragraphs = content.split("\\r?\\n\\s*\\r?\\n");
         int index = 0;
         for (String para : paragraphs){
-            if (!para.isBlank()) {
-                DocumentChunk chunk = new DocumentChunk();
-                chunk.setKbId(doc.getKbId());
-                chunk.setDocId(doc.getId());
-                chunk.setChunkIndex(index++);
-                chunk.setContent(para.trim());
-                chunk.setCharCount(para.trim().length());
-                documentChunkMapper.insert(chunk);
+            String trimmed = para.trim();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            if (trimmed.length() <= maxChunkSize) {
+                insertChunk(doc, index++, trimmed);
+            } else {
+                // 超长段落（常见于 PDF 单换行排版）按 800 字窗口 + 100 字重叠切分
+                int start = 0;
+                while (start < trimmed.length()) {
+                    int end = Math.min(start + maxChunkSize, trimmed.length());
+                    insertChunk(doc, index++, trimmed.substring(start, end));
+                    if (end == trimmed.length()) {
+                        break;
+                    }
+                    start += (maxChunkSize - overlap);
+                }
             }
         }
+    }
+
+    private void insertChunk(Document doc, int index, String text) {
+        DocumentChunk chunk = new DocumentChunk();
+        chunk.setKbId(doc.getKbId());
+        chunk.setDocId(doc.getId());
+        chunk.setChunkIndex(index);
+        chunk.setContent(text);
+        chunk.setCharCount(text.length());
+        chunk.setStatus(1);
+        documentChunkMapper.insert(chunk);
     }
 
     // 多格式文本提取引擎：支持 PDF、Word(.docx)、TXT、Markdown
@@ -74,6 +99,7 @@ public class DocumentServiceImpl extends ServiceImpl<DocumentMapper, Document> i
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public Document uploadDocument(Long kbId, MultipartFile file){
         //1.校验知识库归属权与文件非空
         checkKbOwnership(kbId);
@@ -149,8 +175,36 @@ public class DocumentServiceImpl extends ServiceImpl<DocumentMapper, Document> i
         checkKbOwnership(kbId);
         LambdaQueryWrapper<DocumentChunk> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(DocumentChunk::getKbId, kbId)
+                .eq(DocumentChunk::getStatus, 1)
                 .like(DocumentChunk::getContent, keyword)
                 .last("LIMIT 5");
         return documentChunkMapper.selectList(wrapper);
+    }
+
+    @Override
+    public void toggleChunkStatus(Long chunkId, Integer status) {
+        DocumentChunk chunk = documentChunkMapper.selectById(chunkId);
+        if (chunk == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "切片不存在");
+        }
+        checkKbOwnership(chunk.getKbId());
+        chunk.setStatus(status != null && status == 0 ? 0 : 1);
+        documentChunkMapper.updateById(chunk);
+    }
+
+    @Override
+    public void updateChunkContent(Long chunkId, String content) {
+        if (content == null || content.isBlank()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "切片内容不能为空");
+        }
+        DocumentChunk chunk = documentChunkMapper.selectById(chunkId);
+        if (chunk == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "切片不存在");
+        }
+        checkKbOwnership(chunk.getKbId());
+        String trimmed = content.trim();
+        chunk.setContent(trimmed);
+        chunk.setCharCount(trimmed.length());
+        documentChunkMapper.updateById(chunk);
     }
 }
